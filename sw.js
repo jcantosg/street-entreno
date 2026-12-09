@@ -1,5 +1,5 @@
 // Sube VERSION cada vez que cambies archivos para que el móvil descargue la nueva versión.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const FILES = ['./', 'index.html', 'styles.css', 'routine.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
@@ -13,7 +13,8 @@ self.addEventListener('activate', (e) => {
 // Red primero (para recibir cambios), caché si no hay conexión.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).then((r) => {
+  // no-cache: revalida con el servidor para no quedarse con una versión vieja de la caché HTTP.
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((r) => {
     const copy = r.clone();
     caches.open(VERSION).then((c) => c.put(e.request, copy));
     return r;

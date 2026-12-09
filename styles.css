@@ -85,13 +85,19 @@ label input, label textarea, label .pesorow { margin-top: 5px; }
 .tring { height: 8px; background: #232834; border-radius: 9px; overflow: hidden; }
 .tring i { display: block; height: 100%; background: var(--accent); transition: width .25s linear; }
 .tnext { text-align: center; margin: 18px 0; font-size: 18px; }
-.tbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tbtns { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 10px; }
 .tbtns button { padding: 16px; font-size: 18px; }
 #timer.over .tbig { color: var(--warn); }
 #timer.over .tring i { background: var(--warn); }
+#timer.paused .tbig { opacity: .45; }
+#timer.paused .tlabel::after { content: ' · en pausa'; }
+#timer.paused #tpause { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
 #timer.over .tlabel::after { content: ' · ¡a por la serie!'; color: var(--warn); }
 #timer.mini { inset: auto 12px calc(80px + env(safe-area-inset-bottom)) 12px; padding: 10px 16px; border: 1px solid var(--accent); border-radius: var(--radius); flex-direction: row; align-items: center; gap: 12px; }
-#timer.mini > :not(.tbig):not(#tskip) { display: none; }
+#timer.mini > :not(.tbig):not(#tskip):not(.tbtns) { display: none; }
+#timer.mini .tbtns { display: block; }
+#timer.mini .tbtns > :not(#tpause) { display: none; }
+#timer.mini #tpause { padding: 10px 12px; font-size: 15px; }
 #timer.mini .tbig { font-size: 30px; margin: 0; flex: 1; text-align: left; pointer-events: none; }
 #timer.mini #tskip { width: auto; margin: 0; padding: 10px 14px; font-size: 15px; }
 

@@ -1,16 +1,52 @@
 'use strict';
 
 // ---------- Almacenamiento ----------
+// Cada valor se guarda como { t: marca de tiempo, v: valor } en IndexedDB y en localStorage.
+// IndexedDB confirma la escritura en disco; localStorage en iOS puede perder lo último
+// si se cierra la app justo después. Al arrancar se usa la copia más reciente de las dos.
 const LS = {
-  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
-  set(k, v) { localStorage.setItem(k, JSON.stringify(v)); },
+  raw(k) { try { const x = JSON.parse(localStorage.getItem(k)); return x && typeof x === 'object' && 't' in x && 'v' in x ? x : (x == null ? null : { t: 0, v: x }); } catch { return null; } },
+  set(k, rec) { try { localStorage.setItem(k, JSON.stringify(rec)); } catch {} },
 };
-let logs = LS.get('se.logs', {});       // { "w1-lun": { date, sets: { setKey: {...} } } }
-let weekly = LS.get('se.weekly', {});   // { inicio: {...}, s1: {...} }
-let timer = LS.get('se.timer', null);   // { start, dur, setKey, wkey, next }
-const saveLogs = () => LS.set('se.logs', logs);
-const saveWeekly = () => LS.set('se.weekly', weekly);
-const saveTimer = () => LS.set('se.timer', timer);
+const IDB = {
+  db: null,
+  open() {
+    return new Promise((res) => {
+      if (!('indexedDB' in window)) return res(null);
+      const r = indexedDB.open('street-entreno', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      r.onerror = () => res(null);
+    });
+  },
+  get(k) {
+    return new Promise((res) => {
+      if (!this.db) return res(null);
+      const q = this.db.transaction('kv').objectStore('kv').get(k);
+      q.onsuccess = () => res(q.result ?? null); q.onerror = () => res(null);
+    });
+  },
+  set(k, rec) {
+    if (!this.db) return;
+    try { this.db.transaction('kv', 'readwrite', { durability: 'strict' }).objectStore('kv').put(rec, k); } catch {}
+  },
+};
+const store = (k, v) => { const rec = { t: Date.now(), v }; LS.set(k, rec); IDB.set(k, rec); };
+async function load(k, d) {
+  const a = LS.raw(k), b = await IDB.get(k);
+  const best = !a ? b : !b ? a : (b.t >= a.t ? b : a);
+  return best ? best.v ?? d : d;
+}
+
+let logs = {};      // { "w1-lun": { date, sets: { setKey: {...} } } }
+let weekly = {};    // { inicio: {...}, s1: {...} }
+let timer = null;   // { start, dur, setKey, wkey, next, pausedAt }
+let draft = null;   // { wkey, key, peso, reps, rir, notas } serie a medio rellenar
+const saveLogs = () => store('se.logs', logs);
+const saveWeekly = () => store('se.weekly', weekly);
+const saveTimer = () => store('se.timer', timer);
+const saveDraft = () => store('se.draft', draft);
+const saveView = () => store('se.view', { view: state.view, week: state.week, day: state.day });
 
 // ---------- Helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -88,11 +124,10 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.view === 'workout') keepAwake(); });
 
 // ---------- Estado de vista ----------
-const nw = nextWorkout();
-const state = { view: 'home', week: nw.week, day: nw.day, editKey: null };
+const state = { view: 'home', week: 1, day: 'lun', editKey: null };
 const app = $('#app');
 
-function go(view, extra = {}) { Object.assign(state, { view, editKey: null }, extra); render(); window.scrollTo(0, 0); }
+function go(view, extra = {}) { Object.assign(state, { view, editKey: null }, extra); saveView(); render(); window.scrollTo(0, 0); }
 
 function render() {
   if (state.view === 'home') renderHome();
@@ -108,6 +143,7 @@ function renderHome() {
   const wk = `s${state.week}`;
   const wd = weekly[wk] || {};
   const ini = weekly.inicio || {};
+  const nw = nextWorkout();
   app.innerHTML = `
     <header class="top"><h1>Street Entreno</h1></header>
     <div class="weeks">${WEEKS.map((w) => `<button class="${w.n === state.week ? 'on' : ''}" data-week="${w.n}">S${w.n}</button>`).join('')}</div>
@@ -162,7 +198,8 @@ function renderWorkout() {
     const prev = previous(week, day, cur.id, cur.n);
     // Arrastra el peso de la serie anterior de hoy si existe; si no, el del último entreno.
     const prevToday = cur.n > 1 ? log.sets[`${cur.session}|${cur.id}|${cur.n - 1}`] : null;
-    const v = saved || { peso: prevToday?.peso ?? prev?.peso ?? '', reps: '', rir: prevToday?.rir ?? '', notas: '' };
+    const d = !saved && draft && draft.wkey === k && draft.key === cur.key ? draft : null;
+    const v = saved || d || { peso: prevToday?.peso ?? prev?.peso ?? '', reps: '', rir: prevToday?.rir ?? '', notas: '' };
     const nextIdx = sets.indexOf(cur) + 1;
     const after = sets[nextIdx];
     form = `
@@ -241,6 +278,14 @@ function renderWorkout() {
     f.reps.value = Math.max(0, (parseInt(f.reps.value, 10) || 0) + +b.dataset.rstep);
   }));
   f.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { f.peso.value = stepPeso(f.peso.value, +b.dataset.step); }));
+  // Guarda lo que vas escribiendo para no perderlo si se cierra la app antes de "Serie hecha".
+  const keepDraft = () => {
+    if (log.sets[cur.key]) return;
+    draft = { wkey: k, key: cur.key, peso: f.peso.value, reps: f.reps.value, rir: f.rir.value, notas: f.notas.value };
+    saveDraft();
+  };
+  f.addEventListener('input', keepDraft);
+  f.addEventListener('click', () => setTimeout(keepDraft));
   f.onsubmit = (e) => {
     e.preventDefault();
     unlockAudio();
@@ -251,6 +296,7 @@ function renderWorkout() {
       log.sets[cur.key] = rec; saveLogs(); state.editKey = null; render(); return;
     }
     log.sets[cur.key] = rec;
+    draft = null; saveDraft();
     if (!log.date) log.date = today();
     saveLogs();
     const idx = sets.indexOf(cur);
@@ -279,6 +325,14 @@ function stepPeso(val, step) {
 
 // ---------- Temporizador ----------
 let tick = null, alerted = false, notifyTO = null;
+// Segundos de descanso transcurridos; en pausa se congela en el momento de pausar.
+const elapsedOf = (t) => ((t.pausedAt ?? Date.now()) - t.start) / 1000;
+function togglePause() {
+  if (!timer) return;
+  if (timer.pausedAt) { timer.start += Date.now() - timer.pausedAt; timer.pausedAt = null; }
+  else timer.pausedAt = Date.now();
+  saveTimer(); scheduleNotify();
+}
 function startTimer(dur, setKey, wk, next) {
   timer = { start: Date.now(), dur, setKey, wkey: wk, next };
   alerted = false; saveTimer(); scheduleNotify();
@@ -286,13 +340,13 @@ function startTimer(dur, setKey, wk, next) {
 function stopTimer() {
   if (!timer) return;
   const set = logs[timer.wkey]?.sets?.[timer.setKey];
-  if (set) { set.rest = Math.round((Date.now() - timer.start) / 1000); saveLogs(); }
+  if (set) { set.rest = Math.round(elapsedOf(timer)); saveLogs(); }
   timer = null; saveTimer(); clearTimeout(notifyTO);
   render();
 }
 function scheduleNotify() {
   clearTimeout(notifyTO);
-  if (!timer || !('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!timer || timer.pausedAt || !('Notification' in window) || Notification.permission !== 'granted') return;
   const ms = timer.start + timer.dur * 1000 - Date.now();
   if (ms <= 0) return;
   notifyTO = setTimeout(async () => {
@@ -314,6 +368,7 @@ function renderTimer() {
       <div class="tnext" id="tnext"></div>
       <div class="tbtns">
         <button id="tminus">−30 s</button>
+        <button id="tpause">Pausa</button>
         <button id="tplus">+30 s</button>
       </div>
       <button class="primary big" id="tskip">Empezar serie</button>
@@ -321,6 +376,7 @@ function renderTimer() {
     document.body.appendChild(el);
     $('#tminus').onclick = () => { timer.dur = Math.max(0, timer.dur - 30); alerted = false; saveTimer(); scheduleNotify(); upd(); };
     $('#tplus').onclick = () => { timer.dur += 30; alerted = false; saveTimer(); scheduleNotify(); upd(); };
+    $('#tpause').onclick = () => { togglePause(); upd(); };
     $('#tskip').onclick = stopTimer;
     $('#tmin').onclick = () => el.classList.toggle('mini');
     el.addEventListener('click', (e) => { if (el.classList.contains('mini') && e.target === el) el.classList.remove('mini'); });
@@ -328,12 +384,14 @@ function renderTimer() {
   $('#tnext').textContent = timer.next || '';
   const upd = () => {
     if (!timer) return;
-    const elapsed = (Date.now() - timer.start) / 1000;
+    const elapsed = elapsedOf(timer);
     const left = timer.dur - elapsed;
     const over = left <= 0;
     $('#tbig').textContent = over ? `+${fmt(-left)}` : fmt(left);
     $('#tfill').style.width = `${Math.min(100, (elapsed / Math.max(1, timer.dur)) * 100)}%`;
     el.classList.toggle('over', over);
+    el.classList.toggle('paused', !!timer.pausedAt);
+    $('#tpause').textContent = timer.pausedAt ? '▶ Seguir' : '❚❚ Pausa';
     $('#tmin').textContent = el.classList.contains('mini') ? '' : 'Ocultar';
     if (over && !alerted) {
       alerted = true;
@@ -449,9 +507,30 @@ function toast(msg) {
 }
 
 // ---------- Arranque ----------
+async function boot() {
+  await IDB.open();
+  [logs, weekly, timer, draft] = await Promise.all([
+    load('se.logs', {}), load('se.weekly', {}), load('se.timer', null), load('se.draft', null),
+  ]);
+  // Rellena IndexedDB con lo que hubiera solo en localStorage (versión anterior).
+  saveLogs(); saveWeekly(); saveTimer(); saveDraft();
+  const v = await load('se.view', null);
+  const nw = nextWorkout();
+  Object.assign(state, { week: nw.week, day: nw.day });
+  // Si cerraste con un entreno a medias (o con el descanso en marcha), vuelve a él.
+  if (timer) {
+    const [w, d] = timer.wkey.slice(1).split('-');
+    Object.assign(state, { view: 'workout', week: +w, day: d });
+  } else if (v?.view === 'workout' && WEEKS[v.week - 1]?.days[v.day]) {
+    const p = progress(v.week, v.day);
+    if (p.done > 0 && p.done < p.total) Object.assign(state, { view: 'workout', week: v.week, day: v.day });
+  }
+  render();
+  navigator.storage?.persist?.().catch(() => {});
+}
 document.querySelectorAll('.tabbar button').forEach((b) => (b.onclick = () => {
   if (b.dataset.view === 'train') { const n = nextWorkout(); unlockAudio(); go('workout', n); }
   else go(b.dataset.view);
 }));
-render();
+boot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
