@@ -91,8 +91,10 @@ function flatSets(week, day) {
 
 function progress(week, day) {
   const sets = flatSets(week, day);
-  const done = sets.filter((s) => logs[wkey(week, day)]?.sets?.[s.key]).length;
-  return { done, total: sets.length };
+  const l = logs[wkey(week, day)];
+  const done = sets.filter((s) => l?.sets?.[s.key]).length;
+  const closed = !!l?.closed; // "Finalizar entreno": cerrado aunque falten series
+  return { done, total: sets.length, closed, finished: closed || (sets.length > 0 && done === sets.length) };
 }
 
 // Último registro de ese ejercicio y número de serie en un entreno anterior.
@@ -114,7 +116,7 @@ function nextWorkout() {
   const ord = order();
   for (const [w, d] of ord) {
     const p = progress(w, d);
-    if (p.done < p.total) return { week: w, day: d };
+    if (!p.finished) return { week: w, day: d };
   }
   const last = ord.at(-1) || [1, 'lun'];
   return { week: last[0], day: last[1] };
@@ -182,8 +184,9 @@ function renderHome() {
         const p = progress(state.week, d);
         const isNext = nw.week === state.week && nw.day === d;
         const exNames = [...new Set(W.days[d].flatMap((b) => b.ex.filter(exOf).map((id) => exOf(id).name.split(' (')[0])))];
-        return `<button class="day ${p.total && p.done === p.total ? 'complete' : ''} ${isNext ? 'next' : ''}" data-day="${d}">
-          <div class="row"><strong>${DAY_NAMES[d]}</strong><span class="pill">${p.done}/${p.total}</span></div>
+        const pill = p.finished ? (p.closed && !p.done ? '✓ Hecho' : `✓ ${p.done}/${p.total}`) : `${p.done}/${p.total}`;
+        return `<button class="day ${p.finished ? 'complete' : ''} ${isNext ? 'next' : ''}" data-day="${d}">
+          <div class="row"><strong>${DAY_NAMES[d]}</strong><span class="pill">${pill}</span></div>
           <div class="bar"><i style="width:${p.total ? (p.done / p.total) * 100 : 0}%"></i></div>
           <small>${esc(exNames.join(' · '))}</small>
           ${isNext ? '<span class="tag">Siguiente</span>' : ''}
@@ -219,7 +222,7 @@ function renderWorkout() {
   const k = wkey(week, day);
   const log = (logs[k] ||= { date: today(), sets: {} });
   const sets = flatSets(week, day);
-  const cur = state.editKey ? sets.find((s) => s.key === state.editKey) : sets.find((s) => !log.sets[s.key]);
+  const cur = state.editKey ? sets.find((s) => s.key === state.editKey) : log.closed ? null : sets.find((s) => !log.sets[s.key]);
   const p = progress(week, day);
 
   let form = '';
@@ -267,7 +270,10 @@ function renderWorkout() {
         </form>
       </section>`;
   } else {
-    form = `<section class="card done-card"><h2>🎉 Entreno completado</h2><p class="muted">${DAY_NAMES[day]} · Semana ${week}</p></section>`;
+    const partial = log.closed && p.done < p.total;
+    form = `<section class="card done-card"><h2>${partial ? '✓ Entreno finalizado' : '🎉 Entreno completado'}</h2>
+      <p class="muted">${DAY_NAMES[day]} · Semana ${week}${partial ? ` · ${p.done ? `${p.done}/${p.total} series registradas` : 'sin series registradas'}` : ''}</p>
+      ${log.closed ? '<button class="ghost" id="reopen">Reabrir entreno</button>' : ''}</section>`;
   }
 
   let lastSession = '', lastEx = '';
@@ -290,9 +296,19 @@ function renderWorkout() {
     <header class="top"><button class="back" id="back">‹</button><div><h1>${DAY_NAMES[day]} · S${week}</h1>
       <input type="date" id="wdate" class="datein" value="${esc(log.date)}"></div><span class="pill">${p.done}/${p.total}</span></header>
     ${form}
-    <section class="card list">${list}<p class="muted small">Toca una serie hecha para editarla.</p></section>`;
+    <section class="card list">${list}<p class="muted small">Toca una serie hecha para editarla.</p></section>
+    ${p.finished ? '' : `<button class="finish" id="finish">✓ ${p.done ? 'Finalizar entreno' : 'Marcar como hecho (sin registrar)'}</button>`}`;
 
   $('#back').onclick = () => go('home');
+  $('#finish')?.addEventListener('click', () => {
+    const msg = p.done ? `Quedan ${p.total - p.done} series sin registrar. ¿Dar el entreno por finalizado?` : '¿Marcar este día como hecho sin registrar series?';
+    if (!confirm(msg)) return;
+    log.closed = true;
+    if (timer?.wkey === k) { timer = null; saveTimer(); }
+    if (draft?.wkey === k) { draft = null; saveDraft(); }
+    saveLogs(); toast('Entreno finalizado'); go('home');
+  });
+  $('#reopen')?.addEventListener('click', () => { delete log.closed; saveLogs(); render(); });
   app.querySelectorAll('[data-info]').forEach((b) => (b.onclick = () => go('ex', { exId: b.dataset.info, back: 'workout' })));
   $('#wdate').onchange = (e) => { log.date = e.target.value; saveLogs(); };
   app.querySelectorAll('.setrow.done').forEach((b) => (b.onclick = () => { state.editKey = b.dataset.key; render(); window.scrollTo(0, 0); }));
@@ -440,13 +456,13 @@ function renderHistory() {
   for (const [w, d] of order()) {
     const l = logs[wkey(w, d)];
     const n = l ? Object.keys(l.sets).length : 0;
-    if (n) rows.push({ w, d, l, n, total: progress(w, d).total });
+    if (n || l?.closed) rows.push({ w, d, l, n, total: progress(w, d).total });
   }
   app.innerHTML = `
     <header class="top"><h1>Historial</h1></header>
     <section class="card">
       ${rows.length ? rows.map((r) => `<button class="hist" data-w="${r.w}" data-d="${r.d}">
-        <strong>S${r.w} · ${DAY_NAMES[r.d]}</strong><span class="muted">${esc(r.l.date || '')}</span><span class="pill">${r.n}/${r.total}</span></button>`).join('')
+        <strong>S${r.w} · ${DAY_NAMES[r.d]}</strong><span class="muted">${esc(r.l.date || '')}</span><span class="pill">${r.l.closed && !r.n ? '✓ Sin registrar' : `${r.l.closed || r.n === r.total ? '✓ ' : ''}${r.n}/${r.total}`}</span></button>`).join('')
         : '<p class="muted">Aún no hay series registradas.</p>'}
     </section>
     <section class="card">
@@ -897,7 +913,7 @@ async function boot() {
     Object.assign(state, { view: 'workout', week: +tw, day: td });
   } else if (v?.view === 'workout' && prog.weeks[v.week - 1]?.days[v.day]) {
     const p = progress(v.week, v.day);
-    if (p.done > 0 && p.done < p.total) Object.assign(state, { view: 'workout', week: v.week, day: v.day });
+    if (!p.finished && p.done > 0) Object.assign(state, { view: 'workout', week: v.week, day: v.day });
   }
   render();
   navigator.storage?.persist?.().catch(() => {});

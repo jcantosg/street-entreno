@@ -146,3 +146,5 @@ select { font: inherit; font-size: 16px; color: var(--text); background: #0d0f13
 label.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 15px; margin-top: 30px; }
 label.check input { width: 20px; height: 20px; margin: 0; }
 .wide { width: 100%; margin-top: 8px; }
+.day.complete .pill { background: #1c2a22; border-color: #2a4535; color: var(--accent); font-weight: 600; }
+.finish { width: 100%; margin: 0 0 14px; padding: 14px; border-color: #2a4535; color: var(--accent); background: #1c2a22; font-weight: 600; }
