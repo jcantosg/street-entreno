@@ -63,6 +63,8 @@ const daysOf = (w) => DAY_ALL.filter((d) => prog.weeks[w - 1]?.days[d]);
 // Todos los días de la rutina en orden: [[semana, día], ...]
 const order = () => prog.weeks.flatMap((_, i) => daysOf(i + 1).map((d) => [i + 1, d]));
 const fmtN = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+// Kg con formato: con peso corporal lleva signo (+ lastre, − asistencia): "+20 kg", "-10 kg", "0 kg"; si no, "12,5 kg".
+const fmtKg = (n, bw = true) => `${bw && n > 0 ? '+' : n < 0 ? '-' : ''}${fmtN(Math.abs(n))} kg`;
 // Kg de un texto de peso: "-10 kg" → -10, "+15 kg" → 15, "10 kg/u" → 10, "" → null.
 const kgOf = (p) => { const m = String(p ?? '').replace(',', '.').match(/([+-]?)\s*(\d+(?:\.\d+)?)/); return m ? (m[1] === '-' ? -1 : 1) * parseFloat(m[2]) : null; };
 const repsOf = (r) => parseInt(r, 10) || 0;
@@ -232,26 +234,32 @@ function renderWorkout() {
     // Arrastra el peso de la serie anterior de hoy si existe; si no, el del último entreno.
     const prevToday = cur.n > 1 ? log.sets[`${cur.session}|${cur.id}|${cur.n - 1}`] : null;
     const d = !saved && draft && draft.wkey === k && draft.key === cur.key ? draft : null;
-    const v = saved || d || { peso: prevToday?.peso ?? prev?.peso ?? '', reps: '', rir: prevToday?.rir ?? '', notas: '' };
+    // Prerrelleno: lo que pide el ejercicio (reps objetivo y carga objetivo). El RIR lo pones tú.
+    const target = cur.ex.load != null ? fmtKg(cur.ex.load, cur.ex.bw) : null;
+    const v = saved || d || { peso: prevToday?.peso ?? target ?? prev?.peso ?? '', reps: String(parseInt(cur.ex.reps, 10) || ''), rir: '', notas: '' };
+    const pv = kgOf(v.peso), sign = pv < 0 ? '-' : '+';
     const nextIdx = sets.indexOf(cur) + 1;
     const after = sets[nextIdx];
     form = `
       <section class="card current">
         <div class="row"><span class="pill">${esc(cur.session)}</span><span class="muted">Serie ${cur.n}/${cur.ex.sets}</span></div>
         <h2 class="exname" data-info="${esc(cur.id)}">${esc(cur.ex.name)} <span class="info">ⓘ</span></h2>
-        <div class="targets">
+        <div class="targets ${target ? 'three' : ''}">
           <div><b>${esc(cur.ex.reps)}</b><small>reps obj.</small></div>
+          ${target ? `<div><b>${esc(target)}</b><small>${!cur.ex.bw ? 'peso' : cur.ex.load < 0 ? 'asistencia' : 'lastre'} obj.</small></div>` : ''}
           <div><b>${esc(restL(cur.ex))}</b><small>descanso</small></div>
         </div>
         ${prev ? `<p class="prev">Última vez (${esc(prev.where)}): <b>${esc(prev.peso || '—')}</b> × <b>${esc(prev.reps || '—')}</b> · RIR ${esc(prev.rir || '—')}</p>` : ''}
         <form id="setform">
-          <label>Peso / Asistencia
+          <label>${cur.ex.bw ? 'Lastre / Asistencia' : 'Peso'}
             <div class="pesorow">
               <button type="button" class="step" data-step="-2.5">−</button>
-              <input name="peso" value="${esc(v.peso)}" placeholder="-10 kg · 0 kg · +15 kg · 10 kg/u" autocomplete="off">
+              <div class="kgin"><input name="peso" inputmode="decimal" value="${pv == null ? '' : fmtN(Math.abs(pv))}" placeholder="0" autocomplete="off"><span>kg</span></div>
               <button type="button" class="step" data-step="2.5">+</button>
             </div>
           </label>
+          ${cur.ex.bw ? `<div class="chips two">${[['+', 'Lastre'], ['-', 'Asistencia']].map(([sg, t]) => `<button type="button" class="chip sm ${sign === sg ? 'on' : ''}" data-sign="${sg}">${t}</button>`).join('')}</div>` : ''}
+          <input type="hidden" name="sign" value="${sign}">
           <label>Reps hechas
             <div class="pesorow">
               <button type="button" class="step" data-rstep="-1">−</button>
@@ -339,11 +347,20 @@ function renderWorkout() {
     if (f.reps.value === '') { f.reps.value = parseInt(cur.ex.reps, 10) || 0; return; }
     f.reps.value = Math.max(0, (parseInt(f.reps.value, 10) || 0) + +b.dataset.rstep);
   }));
-  f.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { f.peso.value = stepPeso(f.peso.value, +b.dataset.step); }));
+  // Peso: número sin signo + selector Lastre/Asistencia; se guarda como "+15 kg" / "-10 kg" / "12,5 kg".
+  const num = () => { const x = parseFloat(f.peso.value.replace(',', '.')); return Number.isFinite(x) ? Math.abs(x) : null; };
+  const pesoVal = () => { const a = num(); return a == null ? '' : fmtKg((f.sign.value === '-' ? -1 : 1) * a, cur.ex.bw); };
+  const setSign = (sg) => { f.sign.value = sg; f.querySelectorAll('[data-sign]').forEach((x) => x.classList.toggle('on', x.dataset.sign === sg)); };
+  f.querySelectorAll('[data-sign]').forEach((b) => (b.onclick = () => setSign(b.dataset.sign)));
+  f.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => {
+    const n = Math.round(((f.sign.value === '-' ? -1 : 1) * (num() ?? 0) + +b.dataset.step) * 10) / 10;
+    if (cur.ex.bw) { if (n !== 0) setSign(n < 0 ? '-' : '+'); f.peso.value = fmtN(Math.abs(n)); }
+    else f.peso.value = fmtN(Math.max(0, n));
+  }));
   // Guarda lo que vas escribiendo para no perderlo si se cierra la app antes de "Serie hecha".
   const keepDraft = () => {
     if (log.sets[cur.key]) return;
-    draft = { wkey: k, key: cur.key, peso: f.peso.value, reps: f.reps.value, rir: f.rir.value, notas: f.notas.value };
+    draft = { wkey: k, key: cur.key, peso: pesoVal(), reps: f.reps.value, rir: f.rir.value, notas: f.notas.value };
     saveDraft();
   };
   f.addEventListener('input', keepDraft);
@@ -352,7 +369,7 @@ function renderWorkout() {
     e.preventDefault();
     unlockAudio();
     const prevSaved = log.sets[cur.key];
-    const rec = { peso: f.peso.value.trim(), reps: f.reps.value.trim(), rir: f.rir.value, notas: f.notas.value.trim(), ts: prevSaved?.ts ?? Date.now() };
+    const rec = { peso: pesoVal(), reps: f.reps.value.trim(), rir: f.rir.value, notas: f.notas.value.trim(), ts: prevSaved?.ts ?? Date.now() };
     if (prevSaved) {
       rec.rest = f.rest?.value === '' ? null : +f.rest.value;
       log.sets[cur.key] = rec; saveLogs(); state.editKey = null; render(); return;
@@ -372,19 +389,6 @@ function renderWorkout() {
   };
 }
 
-// Suma/resta kg conservando el formato: "-10 kg", "+15 kg", "10 kg/u", "0 kg".
-function stepPeso(val, step) {
-  const m = String(val).match(/^\s*([+-]?)\s*(\d+(?:[.,]\d+)?)?\s*(kg)?\s*(\/u)?\s*$/i);
-  if (!m) return val;
-  const old = (m[1] === '-' ? -1 : 1) * parseFloat((m[2] || '0').replace(',', '.'));
-  const n = Math.round((old + step) * 10) / 10;
-  const perUnit = !!m[4];
-  // "+" para lastre si ya lo tenía o si se parte de 0/vacío; "/u" y pesos sin signo se dejan sin signo.
-  const usePlus = !perUnit && (m[1] === '+' || old === 0);
-  const s = n < 0 ? '-' : n > 0 && usePlus ? '+' : '';
-  return `${s}${String(Math.abs(n)).replace('.', ',')} kg${perUnit ? '/u' : ''}`;
-}
-
 // ---------- Temporizador ----------
 let tick = null, alerted = false, notifyTO = null;
 // Segundos de descanso transcurridos; en pausa se congela en el momento de pausar.
@@ -399,10 +403,11 @@ function startTimer(dur, setKey, wk, next) {
   timer = { start: Date.now(), dur, setKey, wkey: wk, next };
   alerted = false; saveTimer(); scheduleNotify();
 }
-function stopTimer() {
+function stopTimer(auto = false) {
   if (!timer) return;
   const set = logs[timer.wkey]?.sets?.[timer.setKey];
-  if (set) { set.rest = Math.round(elapsedOf(timer)); saveLogs(); }
+  // Si termina solo, el descanso es el objetivo (puede que la app estuviera en segundo plano).
+  if (set) { set.rest = auto === true ? Math.round(timer.dur) : Math.round(elapsedOf(timer)); saveLogs(); }
   timer = null; saveTimer(); clearTimeout(notifyTO);
   render();
 }
@@ -449,16 +454,18 @@ function renderTimer() {
     const elapsed = elapsedOf(timer);
     const left = timer.dur - elapsed;
     const over = left <= 0;
-    $('#tbig').textContent = over ? `+${fmt(-left)}` : fmt(left);
+    $('#tbig').textContent = fmt(Math.max(0, left));
     $('#tfill').style.width = `${Math.min(100, (elapsed / Math.max(1, timer.dur)) * 100)}%`;
     el.classList.toggle('over', over);
     el.classList.toggle('paused', !!timer.pausedAt);
     $('#tpause').textContent = timer.pausedAt ? '▶ Seguir' : '❚❚ Pausa';
     $('#tmin').textContent = el.classList.contains('mini') ? '' : 'Ocultar';
-    if (over && !alerted) {
+    // Al acabar el descanso: aviso y directo a la siguiente serie (sin contador negativo).
+    if (over && !timer.pausedAt) {
+      if (!alerted) { navigator.vibrate?.([400, 150, 400, 150, 400]); beep(3); }
       alerted = true;
-      navigator.vibrate?.([400, 150, 400, 150, 400]);
-      beep(3);
+      stopTimer(true);
+      toast('¡A por la siguiente serie!');
     }
   };
   upd();
@@ -677,6 +684,7 @@ function renderEx() {
         <div><b>${esc(e.reps)}</b><small>reps obj.</small></div>
         <div><b>${esc(restL(e))}</b><small>descanso</small></div>
       </div>
+      ${e.load != null ? `<p class="muted small center">Carga objetivo: <b>${esc(fmtKg(e.load, e.bw))}</b>${e.bw ? (e.load < 0 ? ' (asistencia)' : e.load > 0 ? ' (lastre)' : '') : ''}</p>` : ''}
       ${e.desc ? `<p>${esc(e.desc)}</p>` : ''}
       ${e.cues?.length ? `<div class="lbl">Técnica</div><ul class="cues">${e.cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
       ${e.easier || e.harder ? `<div class="grid2 prog">
@@ -715,6 +723,7 @@ function renderExEdit() {
         <label>Series<input name="sets" inputmode="numeric" value="${e.sets}"></label>
         <label>Reps objetivo<input name="reps" value="${esc(e.reps)}" placeholder="8-12" autocomplete="off"></label>
         <label>Descanso (s)<input name="rest" inputmode="numeric" value="${e.rest}"></label>
+        <label>Carga objetivo (kg)<input name="load" value="${e.load == null ? '' : esc(fmtKg(e.load, e.bw))}" placeholder="+20 lastre · -10 asist." autocomplete="off"></label>
         <label class="check"><input type="checkbox" name="bw" ${e.bw ? 'checked' : ''}> Peso corporal</label>
       </div>
       <label>Descripción<textarea name="desc" rows="3">${esc(e.desc || '')}</textarea></label>
@@ -739,6 +748,8 @@ function renderExEdit() {
       desc: f.desc.value.trim(), cues: f.cues.value.split('\n').map((x) => x.trim()).filter(Boolean),
       easier: f.easier.value.trim(), harder: f.harder.value.trim(),
     };
+    const load = kgOf(f.load.value);
+    if (load == null) delete rec.load; else rec.load = f.bw.checked ? load : Math.abs(load);
     if (rest !== e.rest) delete rec.restLabel; // la etiqueta de rango ya no corresponde
     const nid = isNew ? `c${Date.now().toString(36)}` : id;
     prog.ex[nid] = rec; saveProg(); toast('Guardado');
