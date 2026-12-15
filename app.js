@@ -265,7 +265,7 @@ function renderWorkout() {
           <label>Notas<input name="notas" value="${esc(v.notas)}" autocomplete="off"></label>
           ${saved ? `<label>Descanso tras serie (s)<input name="rest" inputmode="numeric" value="${esc(saved.rest ?? '')}"></label>` : ''}
           <button class="primary big" type="submit">${saved ? 'Guardar cambios' : '✓ Serie hecha'}</button>
-          ${saved ? '<button type="button" class="ghost" id="canceledit">Cancelar</button>' : ''}
+          ${saved ? '<button type="button" class="ghost" id="canceledit">Cancelar</button><button type="button" class="ghost dangertxt" id="delset">Borrar esta serie</button>' : ''}
           ${!saved && after ? `<p class="muted small center">Después: ${esc(after.ex.name)} · serie ${after.n}${after.session !== cur.session ? ` (${esc(after.session)})` : ''}</p>` : ''}
         </form>
       </section>`;
@@ -297,7 +297,8 @@ function renderWorkout() {
       <input type="date" id="wdate" class="datein" value="${esc(log.date)}"></div><span class="pill">${p.done}/${p.total}</span></header>
     ${form}
     <section class="card list">${list}<p class="muted small">Toca una serie hecha para editarla.</p></section>
-    ${p.finished ? '' : `<button class="finish" id="finish">✓ ${p.done ? 'Finalizar entreno' : 'Marcar como hecho (sin registrar)'}</button>`}`;
+    ${p.finished ? '' : `<button class="finish" id="finish">✓ ${p.done ? 'Finalizar entreno' : 'Marcar como hecho (sin registrar)'}</button>`}
+    ${p.done || log.closed ? '<button class="dangerbtn wide" id="delwk">Borrar entreno de este día</button>' : ''}`;
 
   $('#back').onclick = () => go('home');
   $('#finish')?.addEventListener('click', () => {
@@ -309,6 +310,20 @@ function renderWorkout() {
     saveLogs(); toast('Entreno finalizado'); go('home');
   });
   $('#reopen')?.addEventListener('click', () => { delete log.closed; saveLogs(); render(); });
+  // Borra lo registrado ese día (series y "finalizado"); la rutina no cambia.
+  $('#delwk')?.addEventListener('click', () => {
+    if (!confirm(`¿Borrar el entreno del ${DAY_NAMES[day].toLowerCase()} (S${week})? Se eliminan sus ${p.done} series registradas y queda como pendiente. No se puede deshacer.`)) return;
+    delete logs[k];
+    if (timer?.wkey === k) { timer = null; saveTimer(); }
+    if (draft?.wkey === k) { draft = null; saveDraft(); }
+    saveLogs(); toast('Entreno borrado'); go('home');
+  });
+  $('#delset')?.addEventListener('click', () => {
+    if (!confirm('¿Borrar esta serie?')) return;
+    delete log.sets[state.editKey];
+    if (timer?.setKey === state.editKey && timer.wkey === k) { timer = null; saveTimer(); }
+    saveLogs(); state.editKey = null; render();
+  });
   app.querySelectorAll('[data-info]').forEach((b) => (b.onclick = () => go('ex', { exId: b.dataset.info, back: 'workout' })));
   $('#wdate').onchange = (e) => { log.date = e.target.value; saveLogs(); };
   app.querySelectorAll('.setrow.done').forEach((b) => (b.onclick = () => { state.editKey = b.dataset.key; render(); window.scrollTo(0, 0); }));
