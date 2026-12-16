@@ -302,7 +302,7 @@ function renderWorkout() {
 
   app.innerHTML = `
     <header class="top"><button class="back" id="back">‹</button><div><h1>${DAY_NAMES[day]} · S${week}</h1>
-      <input type="date" id="wdate" class="datein" value="${esc(log.date)}"></div><span class="pill">${p.done}/${p.total}</span></header>
+      <label class="datein">📅 <input type="date" id="wdate" value="${esc(log.date)}" aria-label="Fecha del entreno"><span class="muted small">cambiar</span></label></div><span class="pill">${p.done}/${p.total}</span></header>
     ${form}
     <section class="card list">${list}<p class="muted small">Toca una serie hecha para editarla.</p></section>
     ${p.finished ? '' : `<button class="finish" id="finish">✓ ${p.done ? 'Finalizar entreno' : 'Marcar como hecho (sin registrar)'}</button>`}
@@ -333,7 +333,10 @@ function renderWorkout() {
     saveLogs(); state.editKey = null; render();
   });
   app.querySelectorAll('[data-info]').forEach((b) => (b.onclick = () => go('ex', { exId: b.dataset.info, back: 'workout' })));
-  $('#wdate').onchange = (e) => { log.date = e.target.value; saveLogs(); };
+  // iOS dispara "input" al mover la rueda y "change" al cerrar: se escuchan ambos.
+  const setDate = (e) => { const v = e.target.value; if (!v || v === log.date) return; log.date = v; saveLogs(); toast(`Fecha: ${v.split('-').reverse().join('/')}`); };
+  $('#wdate').addEventListener('input', setDate);
+  $('#wdate').addEventListener('change', setDate);
   app.querySelectorAll('.setrow.done').forEach((b) => (b.onclick = () => { state.editKey = b.dataset.key; render(); window.scrollTo(0, 0); }));
   const f = $('#setform');
   if (!f) return;

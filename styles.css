@@ -24,7 +24,8 @@ label input, label textarea, label .pesorow { margin-top: 5px; }
 .top { display: flex; align-items: center; gap: 10px; padding: 14px 0 6px; }
 .top > div { flex: 1; }
 .back { padding: 4px 14px 8px; font-size: 26px; line-height: 1; }
-.datein { padding: 2px 0; border: 0; background: transparent; color: var(--muted); font-size: 13px; width: auto; }
+.datein { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 10px; background: #0d0f13; min-height: 36px; }
+.datein input { width: auto; border: 0; padding: 0; margin: 0; background: transparent; font-size: 16px; color: var(--text); min-height: 28px; }
 
 .weeks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
 .weeks button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }

@@ -1,5 +1,5 @@
 // Sube VERSION cada vez que cambies archivos para que el móvil descargue la nueva versión.
-const VERSION = 'v6';
+const VERSION = 'v7';
 const FILES = ['./', 'index.html', 'styles.css', 'routine.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
